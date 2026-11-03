@@ -1,0 +1,18 @@
+// Expose the ray tracer modules through the library crate.
+pub mod camera;
+pub mod film;
+pub mod material;
+pub mod plane;
+pub mod ray;
+pub mod render;
+pub mod scene;
+pub mod shape;
+pub mod sphere;
+
+pub use camera::Camera;
+pub use film::{Film, FilmError};
+pub use material::{shade_pixel, Material, PointLight};
+pub use plane::Plane;
+pub use scene::Scene;
+pub use shape::{Intersection, Shape, Transform};
+pub use sphere::Sphere;

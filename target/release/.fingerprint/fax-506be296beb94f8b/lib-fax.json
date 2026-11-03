@@ -1,0 +1,1 @@
+{"rustc":13462371384788945141,"features":"[]","declared_features":"[\"debug\", \"generate_bitmaps\"]","target":1089503997142669903,"profile":2040997289075261528,"path":17984653254348262130,"deps":[],"local":[{"CheckDepInfo":{"dep_info":"release/.fingerprint/fax-506be296beb94f8b/dep-lib-fax","checksum":false}}],"rustflags":[],"config":9396254390672932401,"compile_kind":0}

@@ -1,6 +1,7 @@
 // Expose the ray tracer modules through the library crate.
 pub mod camera;
 pub mod film;
+pub mod indexed_triangle;
 pub mod material;
 pub mod plane;
 pub mod polymesh;
@@ -12,8 +13,10 @@ pub mod sphere;
 
 pub use camera::Camera;
 pub use film::{Film, FilmError};
+pub use indexed_triangle::{IndexedTriangle, TriangleHit};
 pub use material::{shade_pixel, Material, PointLight};
 pub use plane::Plane;
+pub use polymesh::Polymesh;
 pub use scene::Scene;
 pub use shape::{Intersection, Shape, Transform};
 pub use sphere::Sphere;

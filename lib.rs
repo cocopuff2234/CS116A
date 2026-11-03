@@ -3,6 +3,7 @@ pub mod camera;
 pub mod film;
 pub mod material;
 pub mod plane;
+pub mod polymesh;
 pub mod ray;
 pub mod render;
 pub mod scene;

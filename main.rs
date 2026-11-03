@@ -1,10 +1,12 @@
 // Erik Thompson, CS116A, Professor Smith
-// Assignment 2 - Main Program
-// The code below builds the five images 
-// Each image uses four spheres, a ground plane, and two point lights.
+// Assignments 2 and 3 - Main Program
+// With no arguments, renders the original five sphere scenes.
+// With --obj, renders imported meshes from three camera angles.
 // -------------------------------------------------------------
+use std::{env, fs, path::PathBuf, time::Instant};
+
 use glam::{Quat, Vec3};
-use ray_tracer::render::render_scene;
+use ray_tracer::{obj_scene::ObjScene, render::render_scene};
 use ray_tracer::{Camera, Film, Material, Plane, PointLight, Scene, Sphere, Transform};
 
 const WIDTH: u32 = 1024;
@@ -112,7 +114,7 @@ fn make_scene(mode: usize) -> Scene {
     scene
 }
 
-fn main() -> Result<(), ray_tracer::FilmError> {
+fn render_sphere_scenes() -> Result<(), ray_tracer::FilmError> {
     let camera = Camera::new(
         Vec3::new(0.0, 3.4, 6.8),
         Vec3::new(0.0, 1.0, -4.5),
@@ -129,4 +131,125 @@ fn main() -> Result<(), ray_tracer::FilmError> {
         film.save_png(format!("render_{}.png", mode + 1))?;
     }
     Ok(())
+}
+
+struct ObjRenderOptions {
+    paths: Vec<PathBuf>,
+    output: PathBuf,
+    width: u32,
+    height: u32,
+}
+
+impl ObjRenderOptions {
+    fn parse(arguments: &[String]) -> Result<Self, String> {
+        let mut options = Self {
+            paths: Vec::new(),
+            output: PathBuf::from("renders"),
+            width: 640,
+            height: 480,
+        };
+        let mut arguments = arguments.iter();
+        while let Some(flag) = arguments.next() {
+            match flag.as_str() {
+                "--obj" | "--output" | "--width" | "--height" => {
+                    let value = arguments.next().ok_or_else(|| format!("Missing value for {flag}"))?;
+                    match flag.as_str() {
+                        "--obj" => options.paths.push(PathBuf::from(value)),
+                        "--output" => options.output = PathBuf::from(value),
+                        _ => {
+                            let size = value.parse::<u32>().ok().filter(|size| *size > 0)
+                                .ok_or_else(|| format!("{flag} must be a positive integer"))?;
+                            if flag == "--width" {
+                                options.width = size;
+                            } else {
+                                options.height = size;
+                            }
+                        }
+                    }
+                }
+                _ => return Err(format!("Unknown option '{flag}'. Use --help for usage.")),
+            }
+        }
+        if options.paths.is_empty() {
+            return Err("Provide at least one --obj path. Use --help for usage.".into());
+        }
+        Ok(options)
+    }
+}
+
+fn render_obj_views(options: ObjRenderOptions) -> Result<(), String> {
+    let imported = ObjScene::load(&options.paths).map_err(|error| error.to_string())?;
+    fs::create_dir_all(&options.output)
+        .map_err(|error| format!("Cannot create {}: {error}", options.output.display()))?;
+    println!("Rendering {} x {} pixels per view using a linear triangle search.",
+        options.width, options.height);
+    let cameras = imported.cameras(options.width as f32 / options.height as f32);
+    for (index, camera) in cameras.iter().enumerate() {
+        let path = options.output.join(format!("mesh_view_{}.png", index + 1));
+        println!("Rendering view {} to {} ...", index + 1, path.display());
+        let start = Instant::now();
+        let mut film = Film::new(options.width, options.height);
+        render_scene(camera, &mut film, &imported.scene);
+        film.save_png(&path)
+            .map_err(|error| format!("Cannot save {}: {error:?}", path.display()))?;
+        println!("Saved {} ({:.1}s)", path.display(), start.elapsed().as_secs_f32());
+    }
+    Ok(())
+}
+
+fn run() -> Result<(), String> {
+    let arguments: Vec<String> = env::args().skip(1).collect();
+    if arguments.is_empty() {
+        return render_sphere_scenes().map_err(|error| format!("Sphere render failed: {error:?}"));
+    }
+    if arguments.len() == 1 && matches!(arguments[0].as_str(), "--help" | "-h") {
+        println!("Usage:\n  cargo run --release\n  cargo run --release -- --obj scene.obj [--obj another.obj] [--output renders] [--width 640] [--height 480]\n\nNo arguments renders the original sphere scenes.\nOBJ mode renders three views with three lights. Export Y-up, triangulated geometry with normals.\nRepeat --obj for separate objects with different materials; keep their shared scene coordinates.\nExisting mesh_view_1.png through mesh_view_3.png in the output directory are overwritten.");
+        return Ok(());
+    }
+    render_obj_views(ObjRenderOptions::parse(&arguments)?)
+}
+
+fn main() {
+    if let Err(error) = run() {
+        eprintln!("Error: {error}");
+        std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(values: &[&str]) -> Vec<String> {
+        values.iter().map(|value| value.to_string()).collect()
+    }
+
+    #[test]
+    fn obj_options_use_defaults() {
+        let options = ObjRenderOptions::parse(&args(&["--obj", "scene.obj"])).unwrap();
+        assert_eq!(options.paths, vec![PathBuf::from("scene.obj")]);
+        assert_eq!(options.output, PathBuf::from("renders"));
+        assert_eq!((options.width, options.height), (640, 480));
+    }
+
+    #[test]
+    fn obj_options_accept_multiple_files_and_custom_output() {
+        let options = ObjRenderOptions::parse(&args(&[
+            "--obj", "vase.obj", "--obj", "table.obj", "--output", "preview",
+            "--width", "320", "--height", "240",
+        ])).unwrap();
+        assert_eq!(options.paths.len(), 2);
+        assert_eq!(options.output, PathBuf::from("preview"));
+        assert_eq!((options.width, options.height), (320, 240));
+    }
+
+    #[test]
+    fn obj_options_reject_invalid_arguments() {
+        for arguments in [
+            vec!["--obj"], vec!["--width", "0"], vec!["--height", "-1"],
+            vec!["--width", "hello"], vec!["--unknown"], vec!["--output", "renders"],
+        ] {
+            assert!(ObjRenderOptions::parse(&args(&arguments)).is_err());
+        }
+    }
 }

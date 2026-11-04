@@ -8,8 +8,7 @@ use std::{error::Error, fmt, fs, io, path::Path};
 use glam::Vec3;
 
 use crate::{
-    indexed_triangle::IndexedTriangle, material::Material, polymesh::Polymesh,
-    shape::Transform,
+    indexed_triangle::IndexedTriangle, material::Material, polymesh::Polymesh, shape::Transform,
 };
 
 #[derive(Debug)]
@@ -37,7 +36,10 @@ impl Error for ObjError {
 }
 
 fn parse_error(line: usize, message: impl Into<String>) -> ObjError {
-    ObjError::Parse { line, message: message.into() }
+    ObjError::Parse {
+        line,
+        message: message.into(),
+    }
 }
 
 pub fn load_obj(
@@ -91,19 +93,17 @@ pub fn parse_obj(
                     }
                     // Texture indices may be present, but texture data is not imported.
                     if !parts[1].is_empty() {
-                        let texture_index = parts[1].parse::<isize>().map_err(|_| {
-                            parse_error(line_number, "invalid texture index")
-                        })?;
+                        let texture_index = parts[1]
+                            .parse::<isize>()
+                            .map_err(|_| parse_error(line_number, "invalid texture index"))?;
                         if texture_index == 0 {
                             return Err(parse_error(line_number, "OBJ indices cannot be zero"));
                         }
                     }
-                    vertex_indices[corner] = parse_index(
-                        parts[0], vertices.len(), "vertex", line_number,
-                    )?;
-                    normal_indices[corner] = parse_index(
-                        parts[2], normals.len(), "normal", line_number,
-                    )?;
+                    vertex_indices[corner] =
+                        parse_index(parts[0], vertices.len(), "vertex", line_number)?;
+                    normal_indices[corner] =
+                        parse_index(parts[2], normals.len(), "normal", line_number)?;
                 }
                 triangles.push(IndexedTriangle::new(vertex_indices, normal_indices));
             }
@@ -112,20 +112,23 @@ pub fn parse_obj(
         }
     }
 
-    Ok(Polymesh::new(vertices, normals, triangles, transform, material))
+    Ok(Polymesh::new(
+        vertices, normals, triangles, transform, material,
+    ))
 }
 
-fn parse_vector<'a>(
-    words: impl Iterator<Item = &'a str>,
-    line: usize,
-) -> Result<Vec3, ObjError> {
+fn parse_vector<'a>(words: impl Iterator<Item = &'a str>, line: usize) -> Result<Vec3, ObjError> {
     let components: Vec<&str> = words.collect();
     if components.len() != 3 {
-        return Err(parse_error(line, "expected exactly three coordinates (x y z)"));
+        return Err(parse_error(
+            line,
+            "expected exactly three coordinates (x y z)",
+        ));
     }
     let mut values = [0.0_f32; 3];
     for (index, component) in components.iter().enumerate() {
-        values[index] = component.parse::<f32>()
+        values[index] = component
+            .parse::<f32>()
             .map_err(|_| parse_error(line, format!("invalid coordinate '{component}'")))?;
         if !values[index].is_finite() {
             return Err(parse_error(line, "coordinates must be finite"));
@@ -135,7 +138,8 @@ fn parse_vector<'a>(
 }
 
 fn parse_index(token: &str, count: usize, kind: &str, line: usize) -> Result<usize, ObjError> {
-    let index = token.parse::<isize>()
+    let index = token
+        .parse::<isize>()
         .map_err(|_| parse_error(line, format!("invalid {kind} index '{token}'")))?;
     // Negative indices count backward from the entries defined at this face.
     let resolved = if index > 0 {
@@ -171,7 +175,9 @@ mod tests {
         assert_eq!(mesh.verticies.len(), 3);
         assert_eq!(mesh.normals, vec![Vec3::Z]);
         assert_eq!(mesh.triangles[0].vertex_indices, [0, 1, 2]);
-        let hit = mesh.hit(&Ray::new(Vec3::new(0.25, 0.25, 1.0), -Vec3::Z)).unwrap();
+        let hit = mesh
+            .hit(&Ray::new(Vec3::new(0.25, 0.25, 1.0), -Vec3::Z))
+            .unwrap();
         assert!((hit.t - 1.0).abs() < 1e-5);
         assert!((hit.normal - Vec3::Z).length() < 1e-5);
     }
@@ -182,7 +188,10 @@ mod tests {
         let mesh = parse(&text).unwrap();
         assert_eq!(mesh.triangles[0].normal_indices, [1, 0, 1]);
         assert_eq!(mesh.triangles[1].normal_indices, [0, 1, 0]);
-        assert_eq!(mesh.triangles[0].vertex_indices, mesh.triangles[1].vertex_indices);
+        assert_eq!(
+            mesh.triangles[0].vertex_indices,
+            mesh.triangles[1].vertex_indices
+        );
     }
 
     #[test]
@@ -203,15 +212,46 @@ mod tests {
     #[test]
     fn rejects_invalid_faces_with_line_numbers() {
         for face in [
-            "f 1 2 3", "f 1//1 2//1 3//1 1//1", "f 0//1 2//1 3//1",
-            "f 4//1 2//1 3//1", "f -4//1 2//1 3//1", "f 1//2 2//1 3//1",
-            "f 1//0 2//1 3//1", "f 1///1 2//1 3//1", "f 1/x/1 2//1 3//1",
+            "f 1 2 3",
+            "f 1//1 2//1 3//1 1//1",
+            "f 0//1 2//1 3//1",
+            "f 4//1 2//1 3//1",
+            "f -4//1 2//1 3//1",
+            "f 1//2 2//1 3//1",
+            "f 1//0 2//1 3//1",
+            "f 1///1 2//1 3//1",
+            "f 1/x/1 2//1 3//1",
         ] {
             match parse(&format!("{TRIANGLE}{face}")) {
                 Err(ObjError::Parse { line, .. }) => assert_eq!(line, 5),
                 _ => panic!("expected a parse error for {face}"),
             }
         }
+    }
+
+    #[test]
+    fn loads_bundled_public_domain_chair() {
+        let mesh = parse(include_str!("assets/kenney_furniture/chair.obj")).unwrap();
+        assert_eq!(mesh.verticies.len(), 77);
+        assert_eq!(mesh.normals.len(), 6);
+        assert_eq!(mesh.triangles.len(), 340);
+        let target = Vec3::new(-0.1, 0.25, 0.1);
+        // Sweep rays across the model rather than assuming a chair's open center is solid.
+        let mut hits = 0;
+        for row in 0..10 {
+            for column in 0..10 {
+                let origin = target
+                    + Vec3::new(
+                        (column as f32 - 4.5) * 0.025,
+                        (row as f32 - 4.5) * 0.05,
+                        -1.0,
+                    );
+                if mesh.hit(&Ray::new(origin, Vec3::Z)).is_some() {
+                    hits += 1;
+                }
+            }
+        }
+        assert!(hits > 0);
     }
 
     #[test]

@@ -3,6 +3,7 @@ pub mod camera;
 pub mod film;
 pub mod indexed_triangle;
 pub mod material;
+pub mod mesh_demos;
 pub mod obj;
 pub mod obj_scene;
 pub mod plane;

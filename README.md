@@ -83,11 +83,20 @@ normals must be finite and nonzero. Missing normals are an error.
   and three camera offsets.
 - `main.rs`: command-line arguments, image resolution, and output filenames.
 
-The default cameras frame **all imported geometry**, including a large backdrop.
-Keep the backdrop reasonably sized, or customize `ObjScene.target`, `radius`, and
-camera offsets in `obj_scene.rs` for a tighter artistic composition. Auto-framing
-is a starting point, not an import of Blender's camera setup. Light positions and
-camera positions remain fixed relative to the scene while the three views render.
+The default cameras frame **all imported geometry**. To exclude a large backdrop
+from framing while still rendering it, repeat `--frame` for the subject files:
+
+```sh
+cargo run --release -- --obj vase.obj --obj table.obj --obj backdrop.obj --frame vase.obj --frame table.obj --output previews --width 640 --height 480
+```
+
+Each `--frame` path must also appear as an `--obj` path. Without `--frame`, all
+imported meshes affect framing. Framing also determines the light placement scale.
+The three cameras view the scene from negative Z, with front lights on that side;
+a backdrop behind the subject should be on positive Z in renderer coordinates.
+You can customize `ObjScene.target`, `radius`, and camera offsets in `obj_scene.rs`
+for artistic composition. Auto-framing does not import Blender's camera setup.
+The lights stay fixed while the three camera views render.
 
 ## Assignment deliverables still required
 
@@ -102,9 +111,10 @@ have intentionally not been added in this implementation pass.
 Unit tests cover triangle hits, interpolation, mesh transforms, OBJ parsing,
 scene setup, small in-memory renders, and command-line argument validation.
 Validated on Windows with the stable MSVC Rust toolchain and Visual Studio 2022
-C++ Build Tools: `cargo test --all-targets --locked` passed all 33 tests.
-`cargo run --locked -- --help` also compiled and ran successfully. Actual Blender
-exports and final-resolution renders still need visual validation.
+C++ Build Tools: `cargo test --all-targets --locked` passed all 35 tests.
+`cargo run --locked -- --help` also compiled and ran successfully. Three 640 × 480
+previews of the exported Blender scene were rendered and inspected. Final-resolution
+renders and any subsequent model edits still need visual validation.
 
 Rustup, Cargo, rustfmt, Clippy, and rust-analyzer are installed. Restart Zed and
 open a new terminal after installation so the updated Cargo PATH is available.

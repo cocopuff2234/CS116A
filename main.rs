@@ -6,7 +6,7 @@
 use std::{env, fs, path::PathBuf, time::Instant};
 
 use glam::{Quat, Vec3};
-use ray_tracer::{obj_scene::ObjScene, render::render_scene};
+use ray_tracer::{mesh_demos::render_demos, obj_scene::ObjScene, render::render_scene};
 use ray_tracer::{Camera, Film, Material, Plane, PointLight, Scene, Sphere, Transform};
 
 const WIDTH: u32 = 1024;
@@ -91,11 +91,7 @@ fn make_scene(mode: usize) -> Scene {
             ));
         }
         3 => {
-            scene.add_light(PointLight::new(
-                Vec3::new(-4.0, 6.0, 2.0),
-                Vec3::ONE,
-                1.1,
-            ));
+            scene.add_light(PointLight::new(Vec3::new(-4.0, 6.0, 2.0), Vec3::ONE, 1.1));
             scene.add_light(PointLight::new(
                 Vec3::new(4.0, 4.0, 0.0),
                 Vec3::new(0.75, 0.85, 1.0),
@@ -135,29 +131,43 @@ fn render_sphere_scenes() -> Result<(), ray_tracer::FilmError> {
 
 struct ObjRenderOptions {
     paths: Vec<PathBuf>,
+    frame_paths: Vec<PathBuf>,
     output: PathBuf,
     width: u32,
     height: u32,
+    mesh_demos: bool,
+    assignment: bool,
 }
 
 impl ObjRenderOptions {
     fn parse(arguments: &[String]) -> Result<Self, String> {
         let mut options = Self {
             paths: Vec::new(),
+            frame_paths: Vec::new(),
             output: PathBuf::from("renders"),
             width: 640,
             height: 480,
+            mesh_demos: false,
+            assignment: false,
         };
         let mut arguments = arguments.iter();
         while let Some(flag) = arguments.next() {
             match flag.as_str() {
-                "--obj" | "--output" | "--width" | "--height" => {
-                    let value = arguments.next().ok_or_else(|| format!("Missing value for {flag}"))?;
+                "--mesh-demos" => options.mesh_demos = true,
+                "--assignment" => options.assignment = true,
+                "--obj" | "--frame" | "--output" | "--width" | "--height" => {
+                    let value = arguments
+                        .next()
+                        .ok_or_else(|| format!("Missing value for {flag}"))?;
                     match flag.as_str() {
                         "--obj" => options.paths.push(PathBuf::from(value)),
+                        "--frame" => options.frame_paths.push(PathBuf::from(value)),
                         "--output" => options.output = PathBuf::from(value),
                         _ => {
-                            let size = value.parse::<u32>().ok().filter(|size| *size > 0)
+                            let size = value
+                                .parse::<u32>()
+                                .ok()
+                                .filter(|size| *size > 0)
                                 .ok_or_else(|| format!("{flag} must be a positive integer"))?;
                             if flag == "--width" {
                                 options.width = size;
@@ -170,19 +180,35 @@ impl ObjRenderOptions {
                 _ => return Err(format!("Unknown option '{flag}'. Use --help for usage.")),
             }
         }
-        if options.paths.is_empty() {
-            return Err("Provide at least one --obj path. Use --help for usage.".into());
+        if options.mesh_demos && options.assignment {
+            return Err("Choose either --mesh-demos or --assignment, not both.".into());
+        }
+        if (options.mesh_demos || options.assignment)
+            && (!options.paths.is_empty() || !options.frame_paths.is_empty())
+        {
+            return Err("Demo modes cannot be combined with --obj or --frame.".into());
+        }
+        if options.paths.is_empty() && !options.mesh_demos && !options.assignment {
+            return Err(
+                "Provide --obj, --mesh-demos, or --assignment. Use --help for usage.".into(),
+            );
+        }
+        if options.width.checked_mul(options.height).is_none() {
+            return Err("Image width * height must fit in u32.".into());
         }
         Ok(options)
     }
 }
 
 fn render_obj_views(options: ObjRenderOptions) -> Result<(), String> {
-    let imported = ObjScene::load(&options.paths).map_err(|error| error.to_string())?;
+    let imported = ObjScene::load_framed(&options.paths, &options.frame_paths)
+        .map_err(|error| error.to_string())?;
     fs::create_dir_all(&options.output)
         .map_err(|error| format!("Cannot create {}: {error}", options.output.display()))?;
-    println!("Rendering {} x {} pixels per view using a linear triangle search.",
-        options.width, options.height);
+    println!(
+        "Rendering {} x {} pixels per view using a linear triangle search.",
+        options.width, options.height
+    );
     let cameras = imported.cameras(options.width as f32 / options.height as f32);
     for (index, camera) in cameras.iter().enumerate() {
         let path = options.output.join(format!("mesh_view_{}.png", index + 1));
@@ -192,9 +218,60 @@ fn render_obj_views(options: ObjRenderOptions) -> Result<(), String> {
         render_scene(camera, &mut film, &imported.scene);
         film.save_png(&path)
             .map_err(|error| format!("Cannot save {}: {error:?}", path.display()))?;
-        println!("Saved {} ({:.1}s)", path.display(), start.elapsed().as_secs_f32());
+        println!(
+            "Saved {} ({:.1}s)",
+            path.display(),
+            start.elapsed().as_secs_f32()
+        );
     }
     Ok(())
+}
+
+fn render_public_model(output: &std::path::Path, width: u32, height: u32) -> Result<(), String> {
+    let model = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/kenney_furniture/chair.obj");
+    let imported = ObjScene::load(&[model]).map_err(|error| error.to_string())?;
+    let aspect = width as f32 / height as f32;
+    let half_angle = 22.5_f32.to_radians();
+    let limiting_angle = half_angle.min((half_angle.tan() * aspect).atan());
+    // Fit the complete model rather than using the tighter vase/table composition.
+    let distance = imported.radius / limiting_angle.sin() * 1.1;
+    let camera = Camera::new(
+        imported.target + Vec3::new(1.0, 0.65, -2.0).normalize() * distance,
+        imported.target,
+        Vec3::Y,
+        45.0,
+        aspect,
+    );
+    fs::create_dir_all(output).map_err(|error| error.to_string())?;
+    let mut film = Film::new(width, height);
+    render_scene(&camera, &mut film, &imported.scene);
+    let path = output.join("public_domain_chair.png");
+    film.save_png(&path)
+        .map_err(|error| format!("Cannot save {}: {error:?}", path.display()))?;
+    println!("Saved {} (Kenney Furniture Kit, CC0)", path.display());
+    Ok(())
+}
+
+fn render_assignment(options: ObjRenderOptions) -> Result<(), String> {
+    render_demos(
+        &options.output.join("mesh_tests"),
+        options.width,
+        options.height,
+    )?;
+    render_public_model(
+        &options.output.join("public_model"),
+        options.width,
+        options.height,
+    )?;
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let vase = root.join("vase.obj");
+    let table = root.join("table.obj");
+    render_obj_views(ObjRenderOptions {
+        paths: vec![vase.clone(), table.clone(), root.join("backdrop.obj")],
+        frame_paths: vec![vase, table],
+        output: options.output.join("final_scene"),
+        ..options
+    })
 }
 
 fn run() -> Result<(), String> {
@@ -203,10 +280,17 @@ fn run() -> Result<(), String> {
         return render_sphere_scenes().map_err(|error| format!("Sphere render failed: {error:?}"));
     }
     if arguments.len() == 1 && matches!(arguments[0].as_str(), "--help" | "-h") {
-        println!("Usage:\n  cargo run --release\n  cargo run --release -- --obj scene.obj [--obj another.obj] [--output renders] [--width 640] [--height 480]\n\nNo arguments renders the original sphere scenes.\nOBJ mode renders three views with three lights. Export Y-up, triangulated geometry with normals.\nRepeat --obj for separate objects with different materials; keep their shared scene coordinates.\nExisting mesh_view_1.png through mesh_view_3.png in the output directory are overwritten.");
+        println!("Usage:\n  cargo run --release\n  cargo run --release -- --obj scene.obj [--obj another.obj] [--frame scene.obj] [--output renders] [--width 640] [--height 480]\n  cargo run --release -- --mesh-demos [--output renders] [--width 640] [--height 480]\n  cargo run --release -- --assignment [--output submission] [--width 1024] [--height 768]\n\nNo arguments renders the original sphere scenes.\nOBJ mode renders three views with three lights. Export Y-up, triangulated geometry with normals.\nRepeat --obj for separate objects with different materials; keep their shared scene coordinates.\nRepeat --frame with imported paths to frame only those objects, excluding a large backdrop.\nExisting mesh_view_1.png through mesh_view_3.png in the output directory are overwritten.");
         return Ok(());
     }
-    render_obj_views(ObjRenderOptions::parse(&arguments)?)
+    let options = ObjRenderOptions::parse(&arguments)?;
+    if options.assignment {
+        render_assignment(options)
+    } else if options.mesh_demos {
+        render_demos(&options.output, options.width, options.height)
+    } else {
+        render_obj_views(options)
+    }
 }
 
 fn main() {
@@ -235,19 +319,51 @@ mod tests {
     #[test]
     fn obj_options_accept_multiple_files_and_custom_output() {
         let options = ObjRenderOptions::parse(&args(&[
-            "--obj", "vase.obj", "--obj", "table.obj", "--output", "preview",
-            "--width", "320", "--height", "240",
-        ])).unwrap();
+            "--obj",
+            "vase.obj",
+            "--obj",
+            "table.obj",
+            "--frame",
+            "vase.obj",
+            "--frame",
+            "table.obj",
+            "--output",
+            "preview",
+            "--width",
+            "320",
+            "--height",
+            "240",
+        ]))
+        .unwrap();
         assert_eq!(options.paths.len(), 2);
+        assert_eq!(options.frame_paths, options.paths);
         assert_eq!(options.output, PathBuf::from("preview"));
         assert_eq!((options.width, options.height), (320, 240));
     }
 
     #[test]
+    fn assignment_and_mesh_demo_modes_need_no_obj_argument() {
+        let options =
+            ObjRenderOptions::parse(&args(&["--assignment", "--output", "submission"])).unwrap();
+        assert!(options.assignment);
+        assert_eq!(options.output, PathBuf::from("submission"));
+        let options = ObjRenderOptions::parse(&args(&["--mesh-demos"])).unwrap();
+        assert!(options.mesh_demos);
+    }
+
+    #[test]
     fn obj_options_reject_invalid_arguments() {
         for arguments in [
-            vec!["--obj"], vec!["--width", "0"], vec!["--height", "-1"],
-            vec!["--width", "hello"], vec!["--unknown"], vec!["--output", "renders"],
+            vec!["--obj"],
+            vec!["--width", "0"],
+            vec!["--height", "-1"],
+            vec!["--width", "hello"],
+            vec!["--unknown"],
+            vec!["--output", "renders"],
+            vec!["--assignment", "--mesh-demos"],
+            vec!["--mesh-demos", "--obj", "scene.obj"],
+            vec!["--assignment", "--frame", "vase.obj"],
+            vec!["--mesh-demos", "--width", "4294967295", "--height", "2"],
         ] {
             assert!(ObjRenderOptions::parse(&args(&arguments)).is_err());
         }
